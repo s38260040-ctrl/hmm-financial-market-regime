@@ -232,5 +232,50 @@ def main():
     plt.close()
 
 
+def pemeriksaan_tambahan():
+    """Tabel 4.8, kurtosis, model latih, kestabilan seed, dan laju proyeksi."""
+    f = MarketRegimeForecaster()
+    df = f.muat()
+    X = df[["r", "v"]].values * f.SKALA
+    m = f.latih(X, 3)
+    urut = np.argsort(f.peta_label(m))
+    print("\n[Tabel 4.8] parameter emisi (skala asli)")
+    for nama, i in zip(LABEL, urut):
+        mu = m.means_[i] / f.SKALA
+        C = m.covars_[i]
+        sd = np.sqrt(np.diag(C)) / f.SKALA
+        rho = C[0, 1] / np.sqrt(C[0, 0] * C[1, 1])
+        print(f"{nama} mu_r {mu[0]:+.5f} mu_v {mu[1]:.5f} sd_r {sd[0]:.5f} sd_v {sd[1]:.5f} rho {rho:.3f}")
+    print("Peluang awal:", np.round(m.startprob_[urut], 3))
+
+    s = f.peta_label(m)[m.predict(X)]
+    print("Kurtosis berlebih: semua", round(df.r.kurt(), 2),
+          "| per regime", [round(float(df.r[s == i].kurt()), 2) for i in range(3)])
+
+    tr = df.index < "2019-01-01"
+    mt = f.latih(X[tr], 3)
+    urut_t = np.argsort(f.peta_label(mt))
+    print("Simpangan baku return model latih 2012-2018:",
+          np.round(np.sqrt(mt.covars_[urut_t, 0, 0]) / f.SKALA, 4))
+
+    besok = df.r.shift(-1).values
+    uji = ~tr & ~np.isnan(besok)
+    y = (np.abs(besok[uji]) > np.quantile(np.abs(df.r[tr]), 0.80)).astype(int)
+    print("Kestabilan uji luar sampel (seed, recall, F1):")
+    for seed in range(f.n_seed):
+        try:
+            q = GaussianHMM(3, covariance_type="full", n_iter=500, random_state=seed).fit(X[tr])
+        except ValueError:
+            continue
+        d = (f.peta_label(q)[f.filter(q, X).argmax(axis=1)] == 2)[uji].astype(int)
+        print(seed, round(recall_score(y, d), 3), round(f1_score(y, d), 3))
+
+    tahun = (pd.Timestamp("2030-12-31") - df.index[-1]).days / 365.25
+    lama = (df.index[-1] - df.index[0]).days / 365.25
+    print("Laju per tahun: median proyeksi", f"{(12208 / df.Close.iloc[-1]) ** (1 / tahun) - 1:.1%}",
+          "| historis", f"{(df.Close.iloc[-1] / df.Close.iloc[0]) ** (1 / lama) - 1:.1%}")
+
+
 if __name__ == "__main__":
     main()
+    pemeriksaan_tambahan()
